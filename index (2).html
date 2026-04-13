@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>成本性态动态模拟</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { background-color: #f8fafc; color: #1e293b; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+        .canvas-container { position: relative; width: 100%; height: 300px; }
+        input[type=range] { cursor: pointer; }
+        .math-box { transition: all 0.3s ease; }
+    </style>
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", function() {
+    const katexOptions = {
+        delimiters: [
+            {left: '\\[', right: '\\]', display: true},
+            {left: '\\(', right: '\\)', display: false},
+            {left: '$$', right: '$$', display: true},
+            {left: '$', right: '$', display: false}
+        ],
+        throwOnError: false,
+        strict: false,
+        trust: true
+    };
+
+    let renderTimeout;
+    function safeRender() {
+        if (renderTimeout) clearTimeout(renderTimeout);
+        renderTimeout = setTimeout(() => {
+            renderMathInElement(document.body, katexOptions);
+        }, 100);
+    }
+
+    renderMathInElement(document.body, katexOptions);
+
+    const observer = new MutationObserver((mutations) => {
+        let shouldRender = false;
+        mutations.forEach((mutation) => {
+            if (mutation.target &&
+                mutation.target.className &&
+                typeof mutation.target.className === 'string' &&
+                mutation.target.className.includes('katex')) {
+                return;
+            }
+            shouldRender = true;
+        });
+
+        if (shouldRender) {
+            safeRender();
+        }
+    });
+
+    observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true
+    });
+
+    setInterval(() => {
+        const text = document.body.innerText;
+        if (text.includes('\\(') || text.includes('$$')) {
+            safeRender();
+        }
+    }, 2000);
+});
+</script>
+</head>
+<body class="p-4 md:p-8">
+    <div class="max-w-6xl mx-auto">
+        <!-- Header -->
+        <header class="mb-8 text-center">
+            <h1 class="text-3xl font-bold text-indigo-700">成本性态动态模拟</h1>
+            <p class="text-slate-500 mt-2">理解固定成本、变动成本与业务量的动态关系</p>
+        </header>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-8">
+            <!-- Controls Panel -->
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-6">
+                <div>
+                    <div class="flex justify-between items-center mb-2">
+                        <label class="font-semibold text-slate-700">固定成本 (F)</label>
+                        <span class="text-indigo-600 font-mono text-lg" id="valF">¥2000</span>
+                    </div>
+                    <input type="range" id="sliderF" min="0" max="5000" step="100" value="2000" class="w-full h-2 bg-slate-200 rounded-lg appearance-none accent-indigo-600">
+                    <p class="text-xs text-slate-400 mt-1">在相关范围内保持不变的总额</p>
+                </div>
+
+                <div>
+                    <div class="flex justify-between items-center mb-2">
+                        <label class="font-semibold text-slate-700">单位变动成本 (V)</label>
+                        <span class="text-indigo-600 font-mono text-lg" id="valV">¥10</span>
+                    </div>
+                    <input type="range" id="sliderV" min="0" max="100" step="1" value="10" class="w-full h-2 bg-slate-200 rounded-lg appearance-none accent-indigo-600">
+                    <p class="text-xs text-slate-400 mt-1">每单位业务量增加所引起的成本增量</p>
+                </div>
+
+                <div class="pt-4 border-t border-slate-100">
+                    <div class="flex justify-between items-center mb-2">
+                        <label class="font-semibold text-emerald-700 font-bold">业务量 (Q)</label>
+                        <span class="text-emerald-600 font-mono text-xl" id="valQ">500</span>
+                    </div>
+                    <input type="range" id="sliderQ" min="1" max="1000" step="10" value="500" class="w-full h-2 bg-emerald-200 rounded-lg appearance-none accent-emerald-600">
+                    <p class="text-xs text-slate-400 mt-1">调节业务量观察成本随之产生的动态变化</p>
+                </div>
+
+                <div class="bg-indigo-50 p-4 rounded-xl space-y-3">
+                    <div id="formulaTC" class="text-sm font-medium text-indigo-900"></div>
+                    <div id="formulaATC" class="text-sm font-medium text-indigo-900 border-t border-indigo-100 pt-2"></div>
+                </div>
+            </div>
+
+            <!-- Visualizations -->
+            <div class="lg:col-span-2 space-y-8">
+                <!-- Total Cost Chart -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <h2 class="text-lg font-bold mb-4 flex items-center">
+                        <span class="w-3 h-3 bg-indigo-500 rounded-full mr-2"></span>
+                        总成本模型 (Total Cost)
+                    </h2>
+                    <div class="canvas-container">
+                        <canvas id="chartTC"></canvas>
+                    </div>
+                    <div class="mt-4 flex justify-center space-x-6 text-xs font-medium">
+                        <span class="flex items-center"><i class="w-3 h-0.5 bg-indigo-500 inline-block mr-1"></i> 总成本 TC</span>
+                        <span class="flex items-center"><i class="w-3 h-0.5 bg-slate-400 border-t border-dashed border-slate-400 inline-block mr-1"></i> 固定成本 F</span>
+                        <span class="flex items-center"><i class="w-3 h-3 bg-emerald-500 rounded-full inline-block mr-1"></i> 当前业务量点</span>
+                    </div>
+                </div>
+
+                <!-- Unit Cost Chart -->
+                <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <h2 class="text-lg font-bold mb-4 flex items-center">
+                        <span class="w-3 h-3 bg-rose-500 rounded-full mr-2"></span>
+                        单位成本稀释效应 (Unit Cost Dilution)
+                    </h2>
+                    <div class="canvas-container">
+                        <canvas id="chartATC"></canvas>
+                    </div>
+                    <div class="mt-4 flex justify-center space-x-6 text-xs font-medium">
+                        <span class="flex items-center"><i class="w-3 h-0.5 bg-rose-500 inline-block mr-1"></i> 单位总成本 ATC</span>
+                        <span class="flex items-center"><i class="w-3 h-0.5 bg-blue-400 border-t border-dashed border-blue-400 inline-block mr-1"></i> 单位变动成本 V (极限值)</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Summary Footer -->
+        <footer class="mt-8 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="bg-slate-100 p-4 rounded-lg text-sm">
+                <p class="font-bold text-slate-700 mb-1">固定成本性态</p>
+                <p class="text-slate-600 italic">总额固定，单位变动。随着Q增加，单位固定成本 \(F/Q\) 被不断“摊薄”。</p>
+            </div>
+            <div class="bg-slate-100 p-4 rounded-lg text-sm">
+                <p class="font-bold text-slate-700 mb-1">变动成本性态</p>
+                <p class="text-slate-600 italic">总额随Q成正比例变动，但单位成本 \(V\) 在相关范围内保持常数。</p>
+            </div>
+            <div class="bg-slate-100 p-4 rounded-lg text-sm">
+                <p class="font-bold text-slate-700 mb-1">成本相关范围</p>
+                <p class="text-slate-600 italic">模拟假设在特定业务量范围内 \(F\) 和 \(V\) 保持恒定。这是会计分析的基础前提。</p>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+        // DOM Elements
+        const sliders = {
+            F: document.getElementById('sliderF'),
+            V: document.getElementById('sliderV'),
+            Q: document.getElementById('sliderQ')
+        };
+        const displays = {
+            F: document.getElementById('valF'),
+            V: document.getElementById('valV'),
+            Q: document.getElementById('valQ'),
+            formulaTC: document.getElementById('formulaTC'),
+            formulaATC: document.getElementById('formulaATC')
+        };
+        const canvases = {
+            TC: document.getElementById('chartTC'),
+            ATC: document.getElementById('chartATC')
+        };
+
+        const ctxTC = canvases.TC.getContext('2d');
+        const ctxATC = canvases.ATC.getContext('2d');
+
+        // State
+        let state = {
+            F: 2000,
+            V: 10,
+            Q: 500
+        };
+
+        function updateState() {
+            state.F = parseFloat(sliders.F.value);
+            state.V = parseFloat(sliders.V.value);
+            state.Q = parseFloat(sliders.Q.value);
+
+            displays.F.innerText = `¥${state.F}`;
+            displays.V.innerText = `¥${state.V}`;
+            displays.Q.innerText = state.Q;
+
+            const totalCost = state.F + state.V * state.Q;
+            const unitCost = state.Q > 0 ? (state.F / state.Q + state.V) : 0;
+
+            displays.formulaTC.innerHTML = `总成本: \\[TC = ${state.F} + ${state.V} \\times ${state.Q} = ¥${totalCost.toFixed(2)}\\]`;
+            displays.formulaATC.innerHTML = `单位成本: \\[ATC = \\frac{${state.F}}{${state.Q}} + ${state.V} = ¥${unitCost.toFixed(2)}\\]`;
+
+            drawCharts();
+        }
+
+        function resizeCanvases() {
+            Object.values(canvases).forEach(canvas => {
+                const rect = canvas.parentElement.getBoundingClientRect();
+                canvas.width = rect.width * window.devicePixelRatio;
+                canvas.height = rect.height * window.devicePixelRatio;
+                canvas.style.width = rect.width + 'px';
+                canvas.style.height = rect.height + 'px';
+            });
+            drawCharts();
+        }
+
+        function drawCharts() {
+            drawTCChart();
+            drawATCChart();
+        }
+
+        function drawTCChart() {
+            const ctx = ctxTC;
+            const w = canvases.TC.width;
+            const h = canvases.TC.height;
+            const padding = 60;
+            const dpr = window.devicePixelRatio;
+
+            ctx.clearRect(0, 0, w, h);
+            ctx.save();
+            ctx.scale(dpr, dpr);
+
+            const plotW = w / dpr - padding * 1.5;
+            const plotH = h / dpr - padding * 1.5;
+
+            // Scales
+            const maxQ = 1000;
+            const maxCost = 5000 + 100 * 1000; // Max possible F + max possible V*Q
+
+            const getX = (q) => padding + (q / maxQ) * plotW;
+            const getY = (c) => (padding + plotH) - (c / maxCost) * plotH;
+
+            // Draw Axes
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(padding, padding);
+            ctx.lineTo(padding, padding + plotH);
+            ctx.lineTo(padding + plotW, padding + plotH);
+            ctx.stroke();
+
+            // Label axes
+            ctx.fillStyle = '#64748b';
+            ctx.font = '12px sans-serif';
+            ctx.fillText('成本 (¥)', padding - 45, padding - 10);
+            ctx.fillText('业务量 (Q)', padding + plotW - 40, padding + plotH + 25);
+
+            // Fixed Cost Line (Dash)
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = '#94a3b8';
+            const fy = getY(state.F);
+            ctx.beginPath();
+            ctx.moveTo(padding, fy);
+            ctx.lineTo(padding + plotW, fy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Total Cost Line
+            ctx.strokeStyle = '#6366f1';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(getX(0), getY(state.F));
+            ctx.lineTo(getX(maxQ), getY(state.F + state.V * maxQ));
+            ctx.stroke();
+
+            // Current Position Indicator
+            const currX = getX(state.Q);
+            const currY = getY(state.F + state.V * state.Q);
+
+            ctx.strokeStyle = '#10b981';
+            ctx.setLineDash([2, 2]);
+            ctx.beginPath();
+            ctx.moveTo(currX, padding + plotH);
+            ctx.lineTo(currX, currY);
+            ctx.lineTo(padding, currY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            ctx.fillStyle = '#10b981';
+            ctx.beginPath();
+            ctx.arc(currX, currY, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        function drawATCChart() {
+            const ctx = ctxATC;
+            const w = canvases.ATC.width;
+            const h = canvases.ATC.height;
+            const padding = 60;
+            const dpr = window.devicePixelRatio;
+
+            ctx.clearRect(0, 0, w, h);
+            ctx.save();
+            ctx.scale(dpr, dpr);
+
+            const plotW = w / dpr - padding * 1.5;
+            const plotH = h / dpr - padding * 1.5;
+
+            const maxQ = 1000;
+            const maxUnitCost = 150; // Focused range
+
+            const getX = (q) => padding + (q / maxQ) * plotW;
+            const getY = (c) => {
+                const val = (padding + plotH) - (c / maxUnitCost) * plotH;
+                return Math.max(padding - 10, Math.min(val, padding + plotH + 10));
+            };
+
+            // Draw Axes
+            ctx.strokeStyle = '#94a3b8';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(padding, padding);
+            ctx.lineTo(padding, padding + plotH);
+            ctx.lineTo(padding + plotW, padding + plotH);
+            ctx.stroke();
+
+            ctx.fillStyle = '#64748b';
+            ctx.font = '12px sans-serif';
+            ctx.fillText('单位成本 (¥)', padding - 50, padding - 10);
+            ctx.fillText('业务量 (Q)', padding + plotW - 40, padding + plotH + 25);
+
+            // V limit line
+            ctx.strokeStyle = '#60a5fa';
+            ctx.setLineDash([4, 4]);
+            const vy = getY(state.V);
+            ctx.beginPath();
+            ctx.moveTo(padding, vy);
+            ctx.lineTo(padding + plotW, vy);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            
+            ctx.fillStyle = '#3b82f6';
+            ctx.fillText(`V = ${state.V}`, padding + plotW + 5, vy + 4);
+
+            // ATC Curve
+            ctx.strokeStyle = '#f43f5e';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            let first = true;
+            for (let q = 5; q <= maxQ; q += 5) {
+                const atc = (state.F / q) + state.V;
+                const px = getX(q);
+                const py = getY(atc);
+                if (first) {
+                    ctx.moveTo(px, py);
+                    first = false;
+                } else {
+                    ctx.lineTo(px, py);
+                }
+            }
+            ctx.stroke();
+
+            // Current Dot
+            const currentATC = (state.F / state.Q) + state.V;
+            const dotX = getX(state.Q);
+            const dotY = getY(currentATC);
+            
+            ctx.fillStyle = '#f43f5e';
+            ctx.beginPath();
+            ctx.arc(dotX, dotY, 5, 0, Math.PI * 2);
+            ctx.fill();
+
+            ctx.restore();
+        }
+
+        // Event Listeners
+        Object.values(sliders).forEach(slider => {
+            slider.addEventListener('input', updateState);
+        });
+
+        window.addEventListener('resize', resizeCanvases);
+
+        // Initial Setup
+        updateState();
+        resizeCanvases();
+    </script>
+</body>
+</html>
